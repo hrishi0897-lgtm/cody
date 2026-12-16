@@ -16,20 +16,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.cody_core.EditorBuffer
 import uniffi.cody_core.EditorException
+import uniffi.cody_core.HighlightSpan
 import kotlin.math.min
 
 /**
  * Owns the Rust [EditorBuffer] and mirrors its current snapshot into Compose
  * state. Every text mutation goes through the Rust core.
+ *
+ * Syntax spans are requested for a bounded line window around the cursor.
+ * Legacy `BasicTextField` with `VisualTransformation` does not expose its
+ * scroll offset, so this window is intentionally larger than a phone viewport;
+ * it keeps the visible text highlighted while avoiding whole-file queries.
  */
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
     private val resolver: ContentResolver = application.contentResolver
     private var buffer: EditorBuffer = EditorBuffer()
     private var version: Long = 0L
+    private var cursorLine: Int = 0
+    private var highlightStart: Int = -1
+    private var highlightEnd: Int = -1
 
     var fieldValue by mutableStateOf(TextFieldValue(""))
         private set
     var fileName by mutableStateOf(DEFAULT_FILE_NAME)
+        private set
+    var languageName by mutableStateOf("Plain Text")
         private set
     var status by mutableStateOf("Ready")
         private set
@@ -40,6 +51,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var canRedo by mutableStateOf(false)
         private set
     var isDirty by mutableStateOf(false)
+        private set
+    var highlightSpans by mutableStateOf<List<HighlightSpan>>(emptyList())
         private set
 
     fun onValueChange(newValue: TextFieldValue) {
@@ -93,9 +106,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         ?.bufferedReader(Charsets.UTF_8)
                         ?.use { it.readText() }
                         ?: error("The selected file could not be read.")
-                    val loadedBuffer = EditorBuffer.fromText(text)
                     val name = resolver.displayName(uri) ?: DEFAULT_FILE_NAME
-                    OpenedDocument(loadedBuffer, text, name)
+                    val loadedBuffer = EditorBuffer.fromText(text)
+                    val language = loadedBuffer.setLanguageFromPath(name)
+                    OpenedDocument(loadedBuffer, text, name, language)
                 }
             }
 
@@ -106,6 +120,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     selection = TextRange(0),
                 )
                 fileName = document.name
+                languageName = document.language
+                cursorLine = 0
+                highlightStart = -1
+                highlightEnd = -1
                 version++
                 refreshBufferState(dirty = false)
                 status = "Opened ${document.name}"
@@ -133,10 +151,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             result.onSuccess { savedName ->
+                if (buffer === bufferToSave) {
+                    val newLanguage = runCatching {
+                        buffer.setLanguageFromPath(savedName)
+                    }.getOrElse { languageName }
+                    if (newLanguage != languageName) {
+                        languageName = newLanguage
+                        highlightStart = -1
+                        highlightEnd = -1
+                    }
+                }
                 if (version == savedVersion) {
                     fileName = savedName
                     isDirty = false
                 }
+                refreshHighlights(force = true)
                 status = "Saved $savedName"
             }.onFailure { error ->
                 status = "Save failed: ${error.readableMessage()}"
@@ -173,6 +202,41 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         canUndo = buffer.canUndo()
         canRedo = buffer.canRedo()
         isDirty = dirty
+        refreshHighlights(force = true)
+    }
+
+    /**
+     * Called by the editor after text layout with the cursor's visible line.
+     * This avoids scanning the complete document on every keystroke.
+     */
+    fun updateCursorLine(line: Int) {
+        val clamped = line.coerceAtLeast(0)
+        if (clamped == cursorLine) {
+            return
+        }
+        cursorLine = clamped
+        updateHighlightWindow(clamped, force = false)
+    }
+
+    private fun refreshHighlights(force: Boolean) {
+        updateHighlightWindow(cursorLine, force)
+    }
+
+    private fun updateHighlightWindow(cursorLine: Int, force: Boolean) {
+        val start = (cursorLine - HIGHLIGHT_WINDOW_LINES).coerceAtLeast(0)
+        val end = (cursorLine + HIGHLIGHT_WINDOW_LINES).coerceAtMost(lineCount - 1)
+        if (!force && start == highlightStart && end == highlightEnd) {
+            return
+        }
+        highlightStart = start
+        highlightEnd = end
+
+        highlightSpans = try {
+            buffer.highlights(start.toULong(), end.toULong())
+        } catch (error: EditorException) {
+            status = "Highlight failed: ${error.readableMessage()}"
+            emptyList()
+        }
     }
 
     private fun clampSelection(selection: TextRange, textLength: Int): TextRange {
@@ -203,6 +267,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun Throwable.readableMessage(): String {
         return when (this) {
             is EditorException.Io -> reason
+            is EditorException.Parse -> reason
             is EditorException.OutOfBounds -> "Index $index is out of bounds (length $len)"
             is EditorException.InvalidRange -> "Invalid range: start $start is greater than end $end"
             is EditorException.Poisoned -> "Editor buffer is unavailable after an internal error"
@@ -216,9 +281,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val buffer: EditorBuffer,
         val text: String,
         val name: String,
+        val language: String,
     )
 
     companion object {
         const val DEFAULT_FILE_NAME = "untitled.txt"
+        private const val HIGHLIGHT_WINDOW_LINES = 150
     }
 }

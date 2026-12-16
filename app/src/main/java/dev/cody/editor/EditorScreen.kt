@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -52,6 +53,10 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         }
     }
 
+    val syntaxTransformation = remember(viewModel.highlightSpans) {
+        SyntaxHighlightTransformation(viewModel.highlightSpans)
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -70,7 +75,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 modifier = Modifier.navigationBarsPadding(),
             ) {
                 Text(
-                    text = "Lines: ${viewModel.lineCount}  ·  ${viewModel.status}",
+                    text = "Lines: ${viewModel.lineCount}  ·  ${viewModel.languageName}  ·  ${viewModel.status}",
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -133,6 +138,13 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                visualTransformation = syntaxTransformation,
+                onTextLayout = { layoutResult ->
+                    val textLength = viewModel.fieldValue.text.length
+                    val selectionStart = viewModel.fieldValue.selection.start
+                        .coerceIn(0, textLength)
+                    viewModel.updateCursorLine(layoutResult.getLineForOffset(selectionStart))
+                },
                 keyboardOptions = KeyboardOptions(
                     autoCorrectEnabled = false,
                     capitalization = KeyboardCapitalization.None,

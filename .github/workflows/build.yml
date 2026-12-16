@@ -74,11 +74,25 @@ jobs:
             -o ../app/src/main/jniLibs \
             build --locked --release --lib
 
+      - name: Verify Rust native libraries
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            test -f "app/src/main/jniLibs/$abi/libcody_core.so"
+          done
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run app unit tests and build debug APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Verify APK contains Rust libraries
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q "lib/$abi/libcody_core.so"
+          done
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
