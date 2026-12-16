@@ -1407,4 +1407,84 @@ mod tests {
         assert_eq!(buffer.language_name().unwrap(), "Plain Text");
         assert!(all_highlights(&buffer).is_empty());
     }
+
+    #[test]
+    fn multiple_buffers_keep_independent_text_and_history() {
+        let first = EditorBuffer::from_text("alpha".to_string());
+        let second = EditorBuffer::from_text("beta".to_string());
+
+        first.insert(5, " one".to_string()).unwrap();
+        second.delete(0, 1).unwrap();
+
+        assert_eq!(first.text().unwrap(), "alpha one");
+        assert_eq!(second.text().unwrap(), "eta");
+
+        assert!(first.undo().unwrap());
+        assert_eq!(first.text().unwrap(), "alpha");
+        assert_eq!(second.text().unwrap(), "eta");
+        assert!(second.can_undo().unwrap());
+
+        assert!(second.undo().unwrap());
+        assert_eq!(second.text().unwrap(), "beta");
+        assert!(!first.can_undo().unwrap());
+        assert!(!second.can_undo().unwrap());
+    }
+
+    #[test]
+    fn multiple_buffers_keep_separate_languages_and_trees() {
+        let python = with_language("def greet():\n    return 1\n", "one.py");
+        let rust = with_language("fn main() { let x = 1; }\n", "two.rs");
+
+        assert_eq!(python.language_name().unwrap(), "Python");
+        assert_eq!(rust.language_name().unwrap(), "Rust");
+        assert!(has_span(
+            &python.text().unwrap(),
+            &all_highlights(&python),
+            TokenKind::Keyword,
+            "def"
+        ));
+        assert!(has_span(
+            &rust.text().unwrap(),
+            &all_highlights(&rust),
+            TokenKind::Keyword,
+            "fn"
+        ));
+
+        python.insert(0, "# note\n".to_string()).unwrap();
+
+        let python_text = python.text().unwrap();
+        let rust_text = rust.text().unwrap();
+        assert!(has_span(
+            &python_text,
+            &all_highlights(&python),
+            TokenKind::Comment,
+            "# note"
+        ));
+        assert!(!has_span(
+            &rust_text,
+            &all_highlights(&rust),
+            TokenKind::Comment,
+            "# note"
+        ));
+        assert!(tree_has_no_errors(&python));
+        assert!(tree_has_no_errors(&rust));
+    }
+
+    #[test]
+    fn undo_history_is_not_shared_between_buffers() {
+        let first = EditorBuffer::from_text("a".to_string());
+        let second = EditorBuffer::from_text("b".to_string());
+
+        first.insert(1, "1".to_string()).unwrap();
+        second.insert(1, "2".to_string()).unwrap();
+
+        assert!(first.undo().unwrap());
+        assert_eq!(first.text().unwrap(), "a");
+        assert_eq!(second.text().unwrap(), "b2");
+
+        assert!(second.undo().unwrap());
+        assert_eq!(second.text().unwrap(), "b");
+        assert!(!first.can_undo().unwrap());
+        assert!(!second.can_undo().unwrap());
+    }
 }

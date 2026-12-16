@@ -13,3 +13,8 @@ local.properties
 # Generated during CI (or local validation)
 app/src/main/java/uniffi/
 app/src/main/jniLibs/
+
+# Signing material must never be committed
+*.jks
+*.keystore
+*.b64

@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build debug and release APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -87,7 +87,7 @@ jobs:
       - name: Run app unit tests and build debug APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
-      - name: Verify APK contains Rust libraries
+      - name: Verify debug APK contains Rust libraries
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
@@ -100,3 +100,47 @@ jobs:
           name: cody-editor-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Build signed release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/cody-release.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            export KEYSTORE_FILE="$KEYSTORE_PATH"
+            echo "Release keystore decoded from KEYSTORE_BASE64."
+          else
+            echo "KEYSTORE_BASE64 is not set; release APK will use debug signing."
+          fi
+          ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Verify release APK signature
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$SDK_ROOT/build-tools/36.0.0/apksigner"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify release APK contains Rust libraries
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -l app/build/outputs/apk/release/app-release.apk | grep -q "lib/$abi/libcody_core.so"
+          done
+
+      - name: Upload signed release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: cody-editor-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Delete temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/cody-release.jks"
