@@ -1,0 +1,15 @@
+# Rust build output
+core/target/
+
+# Gradle / Android build output
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+
+# Generated during CI (or local validation)
+app/src/main/java/uniffi/
+app/src/main/jniLibs/

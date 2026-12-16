@@ -1,0 +1,23 @@
+[package]
+name = "cody-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Cross-platform text editor engine for Cody Editor"
+
+[lib]
+name = "cody_core"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+default = []
+cli = ["uniffi/cli"]
+
+[dependencies]
+ropey = "=1.6.1"
+uniffi = "=0.33.0"
